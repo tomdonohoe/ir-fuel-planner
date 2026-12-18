@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Race Engineer · Stint Planner</title>
+<style>
+  :root {
+    --bg: #111418;
+    --panel: #15191e;
+    --label: #8a939e;
+    --value: #f2f4f6;
+    --sec: #9aa3ad;
+    --div: #2a3038;
+    --green: #2ecc71;
+    --orange: #ff9f43;
+    --red: #e5484d;
+    --c-preset: #b18cff;
+    --c-push: #ff9f43;
+    --c-save: #2ecc71;
+    --c-maxsave: #6cb6ff;
+    --sq-done: #6b7c8e;
+    --sq-rem: #4a5562;
+    --sq-oor: #5a1416;
+    --sq: 10px;
+    --sq-gap: 2px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--value); }
+  body { font-family: Consolas, "JetBrains Mono", ui-monospace, Menlo, monospace; font-size: 13px; line-height: 1.35; }
+  .lbl { color: var(--label); text-transform: uppercase; font-size: 11px; letter-spacing: .06em; }
+  .sec { color: var(--sec); }
+  .val { color: var(--value); }
+  .green { color: var(--green); } .orange { color: var(--orange); } .red { color: var(--red); }
+
+  header { display: flex; align-items: baseline; gap: 16px; padding: 12px 18px; border-bottom: 1px solid var(--div); }
+  header h1 { margin: 0; font-size: 15px; letter-spacing: .12em; text-transform: uppercase; font-weight: 700; }
+  header .sub { color: var(--label); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+
+  .app { display: grid; grid-template-columns: 320px 1fr; min-height: calc(100vh - 46px); }
+  aside { border-right: 1px solid var(--div); padding: 6px 0 24px; overflow-y: auto; }
+  main { padding: 0 0 30px; min-width: 0; }
+  @media (max-width: 900px) { .app { grid-template-columns: 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--div); } }
+
+  fieldset { border: 0; border-bottom: 1px solid var(--div); margin: 0; padding: 10px 16px 12px; }
+  legend { float: left; width: 100%; padding: 0; margin: 0 0 8px; color: var(--value); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; font-weight: 700; }
+  .row { display: grid; grid-template-columns: 1fr 112px; align-items: center; gap: 8px; margin: 5px 0; clear: both; }
+  .row.wide { grid-template-columns: 1fr; }
+  .row .hint { grid-column: 1 / -1; color: var(--sec); font-size: 11px; margin-top: -2px; }
+  input[type=text], input[type=number], select {
+    width: 100%; background: #0c0e11; color: var(--value); border: 1px solid var(--div); border-radius: 3px;
+    padding: 5px 7px; font: inherit; text-align: right;
+  }
+  input.left, select { text-align: left; }
+  input:focus, select:focus { outline: none; border-color: var(--sec); }
+  input::placeholder { color: #5b636d; }
+  input.bad { border-color: var(--red); }
+  input[type=number]::-webkit-inner-spin-button { opacity: .4; }
+  .seg { display: inline-flex; border: 1px solid var(--div); border-radius: 3px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--label); border: 0; padding: 4px 12px; font: inherit; font-size: 11px; letter-spacing: .08em; cursor: pointer; text-transform: uppercase; }
+  .seg button.on { background: var(--div); color: var(--value); }
+  .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .check input { accent-color: var(--green); margin: 0; }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  button.b { background: #1b2026; color: var(--value); border: 1px solid var(--div); border-radius: 3px; padding: 5px 10px; font: inherit; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+  button.b:hover { border-color: var(--sec); }
+  button.b.danger:hover { border-color: var(--red); color: var(--red); }
+  .computed { color: var(--value); text-align: right; }
+  .msg { font-size: 11px; color: var(--sec); min-height: 14px; margin-top: 6px; }
+
+  /* Race summary bar */
+  .bar { display: flex; flex-wrap: wrap; gap: 6px 22px; padding: 12px 18px; border-bottom: 1px solid var(--div); }
+  .bar .it { display: flex; flex-direction: column; gap: 2px; }
+  .bar .it .val { font-size: 14px; }
+  .error { padding: 14px 18px; color: var(--red); border-bottom: 1px solid var(--div); }
+  .warn { padding: 8px 18px; color: var(--orange); border-bottom: 1px solid var(--div); font-size: 12px; }
+
+  /* Plan rows */
+  .plan { display: grid; grid-template-columns: 170px minmax(0, 1fr) 250px; gap: 16px; padding: 14px 18px; border-bottom: 1px solid var(--div); align-items: start; }
+  @media (max-width: 1200px) { .plan { grid-template-columns: 150px minmax(0, 1fr); } .plan .right { grid-column: 1 / -1; } }
+  .plan .name { font-weight: 700; font-size: 15px; letter-spacing: .1em; }
+  .plan .stops { margin-top: 4px; font-size: 13px; }
+  .plan .saving { margin-top: 4px; font-size: 12px; color: var(--sec); }
+  .plan .tag { display: inline-block; margin-top: 6px; font-size: 10px; letter-spacing: .1em; padding: 2px 6px; border: 1px solid currentColor; border-radius: 2px; text-transform: uppercase; }
+  .plan.same .timeline, .plan.same .right .summary { opacity: .35; }
+  .plan.same .name { opacity: .55; }
+  .plan .right { font-size: 12px; }
+  .plan .right .summary div { margin-bottom: 3px; }
+  .plan .right .note { color: var(--sec); }
+  .wi { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--div); }
+  .wi .status { font-weight: 700; letter-spacing: .08em; }
+  .empty { color: var(--sec); font-size: 12px; padding-top: 4px; }
+
+  .timeline { display: flex; flex-wrap: wrap; row-gap: 12px; align-items: stretch; }
+  .stint { display: flex; flex-direction: column; padding: 0 12px; min-width: 128px; }
+  .unit { display: flex; align-items: stretch; }
+  .unit:first-child .stint { padding-left: 0; }
+  .stint .top { margin-bottom: 5px; }
+  .stint .bot { margin-top: 6px; font-size: 11px; white-space: nowrap; }
+  .stint .bot .req { color: var(--sec); }
+  .stint.unreal .bot { color: var(--red); }
+  .pit { width: 2px; background: var(--value); margin: 19px 0 2px; border-radius: 1px; }
+  .squares { display: grid; gap: var(--sq-gap); grid-auto-rows: var(--sq); }
+  .sq { width: var(--sq); height: var(--sq); border: 1px solid var(--sq-rem); border-radius: 1px; }
+  .sq.done { background: var(--sq-done); border-color: var(--sq-done); }
+  .sq.cur { background: var(--value); border: 2px solid var(--green); }
+  .sq.oor { background: var(--sq-oor); border-color: var(--red); }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; padding: 12px 18px; color: var(--sec); font-size: 11px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend .sq { display: inline-block; }
+  .preset-live { font-size: 12px; margin-top: 4px; }
+  .preset-live div { margin-top: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Race Engineer</h1><span class="sub">Stint planner · pre-race</span>
+</header>
+<div class="app">
+<aside id="inputs">
+  <fieldset>
+    <legend>Setup</legend>
+    <div class="row"><span class="lbl">Car</span><input id="car" type="text" class="left" placeholder="e.g. GT3"></div>
+    <div class="row"><span class="lbl">Track</span><input id="track" type="text" class="left" placeholder="e.g. Spa"></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Fuel</legend>
+    <div class="row"><span class="lbl">Tank capacity (L)</span><input id="capacity" type="number" step="0.1" min="0" value="70"></div>
+    <div class="row"><span class="lbl">Max fuel %</span><input id="maxPct" type="number" step="1" min="1" max="100" value="100"></div>
+    <div class="row"><span class="lbl">Usable tank (L)</span><span class="computed" id="usableOut">–</span></div>
+    <div class="row"><span class="lbl">Starting fuel (L)</span><input id="startFuel" type="number" step="0.1" min="0" placeholder="full"></div>
+    <div class="row"><span class="lbl">Max lap (L/lap)</span><input id="maxLap" type="number" step="0.01" min="0" value="4.37"></div>
+    <div class="row"><span class="lbl">Avg use (L/lap)</span><input id="avgLap" type="number" step="0.01" min="0" placeholder="optional"></div>
+    <div class="row"><span class="lbl">Margin (L)</span><input id="margin" type="number" step="0.1" min="0" value="0.3"></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Race</legend>
+    <div class="row"><span class="lbl">Length by</span>
+      <span class="seg" id="modeSeg"><button data-mode="laps" class="on">Laps</button><button data-mode="time">Time</button></span>
+    </div>
+    <div id="lapsMode">
+      <div class="row"><span class="lbl">Race laps</span><input id="laps" type="number" step="1" min="1" value="37"></div>
+    </div>
+    <div id="timeMode" hidden>
+      <div class="row"><span class="lbl">Race time (min)</span><input id="minutes" type="number" step="1" min="0" placeholder="e.g. 60"></div>
+      <div class="row"><span class="lbl">Avg lap time</span><input id="lapTime" type="text" placeholder="m:ss.sss"></div>
+      <div class="row"><label class="check lbl"><input id="plusOne" type="checkbox"> +1 lap (finish after flag)</label><span></span></div>
+    </div>
+    <div class="row"><span class="lbl">Race distance</span><span class="computed" id="lapsOut">–</span></div>
+    <div class="row"><span class="lbl">Pit loss (s)</span><input id="pitLoss" type="number" step="0.1" min="0" placeholder="optional"></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Saving limits</legend>
+    <div class="row"><span class="lbl" style="color:var(--c-save)">Save limit %</span><input id="saveLimit" type="number" step="1" min="0" max="95" value="30"></div>
+    <div class="row"><span class="lbl" style="color:var(--c-maxsave)">Max save limit %</span><input id="maxSaveLimit" type="number" step="1" min="0" max="95" value="50"></div>
+  </fieldset>
+
+  <fieldset>
+    <legend style="color:var(--c-preset)">Preset stints</legend>
+    <div class="row wide"><input id="preset" type="text" class="left" placeholder="stint lengths, e.g. 16 16 5"></div>
+    <div class="preset-live" id="presetLive"></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>What-if</legend>
+    <div class="row"><span class="lbl">At start of lap</span><input id="wiLap" type="number" step="1" min="1" placeholder="lap"></div>
+    <div class="row"><span class="lbl">Fuel in tank (L)</span><input id="wiFuel" type="number" step="0.1" min="0" placeholder="litres"></div>
+    <div class="btns"><button class="b" id="wiClear">Clear what-if</button></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Saved setups</legend>
+    <div class="row wide"><input id="setupName" type="text" class="left" placeholder="setup name (default: car @ track)"></div>
+    <div class="btns"><button class="b" id="saveBtn">Save</button></div>
+    <div class="row wide" style="margin-top:10px"><select id="setupList"></select></div>
+    <div class="btns">
+      <button class="b" id="loadBtn">Load</button>
+      <button class="b danger" id="deleteBtn">Delete</button>
+      <button class="b" id="exportBtn">Export</button>
+      <button class="b" id="importBtn">Import</button>
+      <input id="importFile" type="file" accept=".json,application/json" hidden>
+    </div>
+    <div class="msg" id="setupMsg"></div>
+  </fieldset>
+</aside>
+
+<main>
+  <div class="bar" id="bar"></div>
+  <div id="notices"></div>
+  <div id="plans"></div>
+  <div class="legend">
+    <span><i class="sq done"></i>Completed</span>
+    <span><i class="sq cur"></i>Current</span>
+    <span><i class="sq"></i>Remaining</span>
+    <span><i class="sq oor"></i>Out of reach</span>
+    <span>1 square = 1 lap · rows of 15 · white bar = pit stop</span>
+  </div>
+</main>
+</div>
+
+<script>
+/* ===================== ENGINE START =====================
+   Pure fuel and strategy maths. No DOM access in this block.
+   Matches the Race Engineer overlay's STINTS window.
+   ======================================================== */
+const StintMath = (() => {
+  'use strict';
+
+  /** Round DOWN to 2 decimals (the safe side for L/lap targets). */
+  const floor2 = (x) => Math.floor(x * 100 + 1e-6) / 100;
+
+  /** Whole laps that `fuel` covers at `rate`, keeping `margin` in the tank. */
+  const lapsOn = (fuel, rate, margin) => {
+    if (!(rate > 0)) return 0;
+    return Math.max(0, Math.floor((fuel - margin) / rate + 1e-9));
+  };
+
+  /** Highest L/lap that still makes `laps` laps on `fuel`, capped at max lap. */
+  const stintRate = (laps, fuel, margin, maxLap) =>
+    laps > 0 ? Math.min(maxLap, floor2((fuel - margin) / laps)) : maxLap;
+
+  /** Fuel needed for a stint: laps × rate + margin. */
+  const requiredFuel = (laps, rate, margin) => laps * rate + margin;
+
+  /** "1:32.456" | "92.456" | "1:32" → seconds (NaN if invalid). */
+  function parseLapTime(str) {
+    if (typeof str === 'number') return str;
+    const s = String(str == null ? '' : str).trim().replace(',', '.');
+    if (!s) return NaN;
+    const parts = s.split(':');
+    if (parts.length > 3) return NaN;
+    let sec = 0;
+    for (const p of parts) {
+      if (!/^\d+(\.\d+)?$/.test(p)) return NaN;
+      sec = sec * 60 + parseFloat(p);
+    }
+    return sec;
+  }
+
+  /** Race distance in laps. Timed race: ceil(race seconds / lap time), +1 if set. */
+  function raceLaps({ mode, laps, minutes, lapTime, plusOne }) {
+    if (mode === 'time') {
+      const lt = parseLapTime(lapTime);
+      if (!(minutes > 0) || !(lt > 0)) return 0;
+      return Math.ceil((minutes * 60) / lt - 1e-9) + (plusOne ? 1 : 0);
+    }
+    return laps > 0 ? Math.floor(laps) : 0;
+  }
+
+  const usableTank = (capacity, maxPct) => capacity * ((maxPct > 0 ? maxPct : 100) / 100);
+
+  /** Parse "16 16 5" / "16,16,5" → [16,16,5]. Ignores junk. */
+  function parsePreset(str) {
+    return String(str || '')
+      .split(/[\s,;·|+]+/)
+      .map((t) => parseInt(t, 10))
+      .filter((n) => Number.isFinite(n) && n > 0);
+  }
+
+  /** Turn a list of stint lengths into stints with rate, required fuel and saving. */
+  function buildStints(lengths, cfg) {
+    let start = 1;
+    return lengths.map((laps, i) => {
+      const fuel = i === 0 ? cfg.startFuel : cfg.tank;
+      const rate = stintRate(laps, fuel, cfg.margin, cfg.maxLap);
+      const rawRate = (fuel - cfg.margin) / laps;
+      const s = {
+        n: i + 1, start, end: start + laps - 1, laps, fuel, rate, rawRate,
+        req: requiredFuel(laps, rate, cfg.margin),
+        saving: 1 - rate / cfg.maxLap,
+      };
+      start += laps;
+      return s;
+    });
+  }
+
+  function makePlan(key, lengths, cfg, limit, extra) {
+    const stints = buildStints(lengths, cfg);
+    return Object.assign({
+      key, ok: true, limit, stints,
+      stops: Math.max(0, stints.length - 1),
+      pits: stints.slice(0, -1).map((s) => s.end),
+      maxSaving: stints.reduce((m, s) => Math.max(m, s.saving), 0),
+      notes: [],
+    }, extra || {});
+  }
+
+  const failed = (key, limit, error) => ({ key, ok: false, limit, error, stints: [], stops: 0, pits: [], maxSaving: 0, notes: [] });
+
+  /** PUSH: every stint at max lap. */
+  function planPush(cfg) {
+    const first = lapsOn(cfg.startFuel, cfg.maxLap, cfg.margin);
+    const full = lapsOn(cfg.tank, cfg.maxLap, cfg.margin);
+    if (full < 1) return failed('push', 0, 'A full tank cannot do one lap at max use');
+    if (first < 1) return failed('push', 0, 'Starting fuel cannot do one lap at max use');
+    const lengths = [];
+    let left = cfg.laps;
+    while (left > 0) {
+      const l = Math.min(left, lengths.length === 0 ? first : full);
+      lengths.push(l);
+      left -= l;
+    }
+    return makePlan('push', lengths, cfg, 0);
+  }
+
+  /** SAVE / MAX SAVE: fewest stints without going below maxLap × (1 − limit), split evenly. */
+  function planSave(cfg, limit, key) {
+    const floorRate = cfg.maxLap * (1 - limit);
+    const capFirst = lapsOn(cfg.startFuel, floorRate, cfg.margin);
+    const capFull = lapsOn(cfg.tank, floorRate, cfg.margin);
+    if (capFull < 1 || capFirst < 1) return failed(key, limit, 'Not enough fuel for one lap');
+    const L = cfg.laps;
+    const k = L <= capFirst ? 1 : 1 + Math.ceil((L - capFirst) / capFull);
+    const first = Math.min(capFirst, Math.ceil(L / k));
+    const lengths = [first];
+    const rest = L - first;
+    const m = k - 1;
+    for (let i = 0; i < m; i++) lengths.push(Math.floor(rest / m) + (i < rest % m ? 1 : 0));
+    return makePlan(key, lengths, cfg, limit, { floorRate });
+  }
+
+  /** PRESET: your stint lengths in order; the last stint takes up the difference. */
+  function planPreset(cfg, presetLengths, maxSaveLimit) {
+    const given = presetLengths.slice();
+    if (!given.length) return null;
+    const lengths = [];
+    const notes = [];
+    let left = cfg.laps;
+    for (let i = 0; i < given.length && left > 0; i++) {
+      const isLast = i === given.length - 1;
+      if (isLast || given[i] >= left) {
+        lengths.push(left);
+        if (left !== given[i]) notes.push(`${isLast ? 'last stint' : 'stint ' + (i + 1)} ${given[i]} → ${left} laps`);
+        if (!isLast) {
+          const a = i + 2, b = given.length;
+          notes.push(a === b ? `stint ${a} not needed` : `stints ${a}–${b} not needed`);
+        }
+        left = 0;
+      } else {
+        lengths.push(given[i]);
+        left -= given[i];
+      }
+    }
+    const floorRate = cfg.maxLap * (1 - maxSaveLimit);
+    const plan = makePlan('preset', lengths, cfg, maxSaveLimit, { notes, floorRate, given });
+    plan.stints.forEach((s) => { s.unrealistic = s.rawRate + 1e-9 < floorRate; });
+    plan.unrealistic = plan.stints.some((s) => s.unrealistic);
+    return plan;
+  }
+
+  /** Live preview for the preset editor. */
+  function presetPreview(presetLengths, laps) {
+    const total = presetLengths.reduce((a, b) => a + b, 0);
+    return { total, laps, diff: laps - total, stints: presetLengths.length, stops: Math.max(0, presetLengths.length - 1) };
+  }
+
+  /**
+   * What-if at the start of `lap` with `fuel` in the tank.
+   * Target = (fuel − margin) ÷ laps left in the stint (rounded down).
+   */
+  function whatIf(plan, cfg, lap, fuel) {
+    if (!plan || !plan.ok) return null;
+    const s = plan.stints.find((st) => lap >= st.start && lap <= st.end);
+    if (!s) return null;
+    const lapsLeft = s.end - lap + 1;
+    const raw = (fuel - cfg.margin) / lapsLeft;
+    const target = floor2(raw);
+    const reach = lapsOn(fuel, s.rate, cfg.margin);
+    const floorRate = cfg.maxLap * (1 - plan.limit);
+    let status;
+    if (target + 1e-9 >= s.rate) status = 'ON PLAN';
+    else if (raw + 1e-9 >= floorRate) status = 'OUT OF REACH';
+    else status = 'NO LONGER POSSIBLE';
+    return {
+      stint: s.n, lap, fuel, lapsLeft, target, diff: target - s.rate, rate: s.rate,
+      reach, lastReachable: lap + reach - 1, stintEnd: s.end, floorRate, status,
+    };
+  }
+
+  /** Square state for each lap of a plan: 'done' | 'cur' | 'rem' | 'oor'. */
+  function lapStates(plan, wi) {
+    const out = [];
+    for (const s of plan.stints) {
+      const row = [];
+      for (let l = s.start; l <= s.end; l++) {
+        if (!wi) row.push('rem');
+        else if (l < wi.lap) row.push('done');
+        else if (l <= wi.stintEnd && l > wi.lastReachable) row.push('oor');
+        else if (l === wi.lap) row.push('cur');
+        else row.push('rem');
+      }
+      out.push(row);
+    }
+    return out;
+  }
+
+  /** Normalise raw inputs into a planning config and validate. */
+  function makeConfig(inp) {
+    const tank = usableTank(inp.capacity, inp.maxPct);
+    let startFuel = inp.startFuel > 0 ? inp.startFuel : tank;
+    const warnings = [];
+    if (startFuel > tank + 1e-9) {
+      warnings.push(`Starting fuel ${startFuel.toFixed(2)} L is more than the usable tank; using ${tank.toFixed(2)} L.`);
+      startFuel = tank;
+    }
+    const cfg = {
+      tank, startFuel,
+      maxLap: inp.maxLap, avgLap: inp.avgLap > 0 ? inp.avgLap : null,
+      margin: inp.margin >= 0 ? inp.margin : 0,
+      laps: raceLaps(inp),
+      saveLimit: (inp.saveLimit >= 0 ? inp.saveLimit : 30) / 100,
+      maxSaveLimit: (inp.maxSaveLimit >= 0 ? inp.maxSaveLimit : 50) / 100,
+      pitLoss: inp.pitLoss > 0 ? inp.pitLoss : null,
+    };
+    let error = null;
+    if (!(inp.capacity > 0)) error = 'Enter the tank capacity.';
+    else if (!(cfg.maxLap > 0)) error = 'Enter your max lap use (L/lap).';
+    else if (!(cfg.laps > 0)) error = inp.mode === 'time' ? 'Enter race time and average lap time.' : 'Enter the race length in laps.';
+    else if (cfg.saveLimit >= 1 || cfg.maxSaveLimit >= 1) error = 'Saving limits must be below 100%.';
+    else if (lapsOn(tank, cfg.maxLap, cfg.margin) < 1) error = 'A full usable tank cannot do one lap at max use.';
+    else if (lapsOn(startFuel, cfg.maxLap, cfg.margin) < 1) error = 'Starting fuel cannot do one lap at max use.';
+    if (cfg.maxSaveLimit < cfg.saveLimit) warnings.push('MAX SAVE limit is lower than the SAVE limit.');
+    return { cfg, error, warnings };
+  }
+
+  /** Everything the UI needs: the four plans plus "same as" links. */
+  function computeAll(inp) {
+    const { cfg, error, warnings } = makeConfig(inp);
+    if (error) return { cfg, error, warnings };
+    const push = planPush(cfg);
+    const save = planSave(cfg, cfg.saveLimit, 'save');
+    const maxSave = planSave(cfg, cfg.maxSaveLimit, 'maxsave');
+    const preset = planPreset(cfg, inp.preset || [], cfg.maxSaveLimit);
+    if (save.ok && push.ok && save.stops === push.stops) save.sameAs = 'push';
+    if (maxSave.ok && save.ok && maxSave.stops === save.stops) maxSave.sameAs = 'save';
+    return { cfg, error: null, warnings, push, save, maxSave, preset };
+  }
+
+  return {
+    floor2, lapsOn, stintRate, requiredFuel, parseLapTime, raceLaps, usableTank, parsePreset,
+    buildStints, planPush, planSave, planPreset, presetPreview, whatIf, lapStates, makeConfig, computeAll,
+  };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = StintMath;
+/* ====================== ENGINE END ====================== */
+</script>
+
+<script>
+/* ======================= UI ======================= */
+(() => {
+  'use strict';
+  if (typeof document === 'undefined') return;
+  const M = StintMath;
+  const $ = (id) => document.getElementById(id);
+  const KEY_CUR = 'raceEngineer.stintPlanner.current';
+  const KEY_SETUPS = 'raceEngineer.stintPlanner.setups';
+  const FIELDS = ['car', 'track', 'capacity', 'maxPct', 'startFuel', 'maxLap', 'avgLap', 'margin', 'laps',
+    'minutes', 'lapTime', 'plusOne', 'pitLoss', 'saveLimit', 'maxSaveLimit', 'preset'];
+  const PLAN_META = {
+    preset: { label: 'PRESET', color: 'var(--c-preset)' },
+    push: { label: 'PUSH', color: 'var(--c-push)' },
+    save: { label: 'SAVE', color: 'var(--c-save)' },
+    maxsave: { label: 'MAX SAVE', color: 'var(--c-maxsave)' },
+  };
+  let mode = 'laps';
+
+  const num = (id) => {
+    const v = String($(id).value).trim().replace(',', '.');
+    return v === '' ? NaN : parseFloat(v);
+  };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const f2 = (x) => x.toFixed(2);
+  const pct = (x) => Math.round(x * 100);
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const secs = (s) => (s >= 60 ? `${Math.floor(s / 60)}m ${(s % 60).toFixed(0).padStart(2, '0')}s` : `${s.toFixed(1)}s`);
+
+  function readInputs() {
+    return {
+      mode,
+      capacity: num('capacity'), maxPct: num('maxPct'), startFuel: num('startFuel'),
+      maxLap: num('maxLap'), avgLap: num('avgLap'), margin: isNaN(num('margin')) ? 0 : num('margin'),
+      laps: num('laps'), minutes: num('minutes'), lapTime: $('lapTime').value, plusOne: $('plusOne').checked,
+      pitLoss: num('pitLoss'), saveLimit: num('saveLimit'), maxSaveLimit: num('maxSaveLimit'),
+      preset: M.parsePreset($('preset').value),
+    };
+  }
+
+  // ---------- rendering ----------
+  function renderBar(r, inp) {
+    const c = r.cfg;
+    const items = [];
+    const it = (l, v, cls) => items.push(`<div class="it"><span class="lbl">${l}</span><span class="val ${cls || ''}">${v}</span></div>`);
+    it('Race', c.laps > 0 ? plural(c.laps, 'lap') : '–');
+    it('Usable tank', c.tank > 0 ? `${f2(c.tank)} L` : '–');
+    it('Start fuel', c.startFuel > 0 ? `${f2(c.startFuel)} L` : '–');
+    if (c.maxLap > 0) {
+      it('Max lap', `${f2(c.maxLap)} L`);
+      it('Laps / tank @ max', String(M.lapsOn(c.tank, c.maxLap, c.margin)));
+      it('Race fuel @ max', `${f2(c.laps * c.maxLap + c.margin)} L`);
+    }
+    if (c.avgLap && c.maxLap > 0) {
+      const d = 1 - c.avgLap / c.maxLap;
+      it('Avg use', `${f2(c.avgLap)} L <span class="sec">(${d >= 0 ? '−' : '+'}${Math.abs(pct(d))}%)</span>`);
+      it('Laps / tank @ avg', String(M.lapsOn(c.tank, c.avgLap, c.margin)));
+    }
+    $('bar').innerHTML = items.join('');
+    $('usableOut').textContent = c.tank > 0 ? `${f2(c.tank)} L` : '–';
+    $('startFuel').placeholder = c.tank > 0 ? `full (${f2(c.tank)})` : 'full';
+    if (inp.mode === 'time') {
+      const base = M.raceLaps(Object.assign({}, inp, { plusOne: false }));
+      $('lapsOut').textContent = base > 0 ? (inp.plusOne ? `${base} + 1 = ${base + 1} laps` : `${base} laps`) : '–';
+      const lt = M.parseLapTime(inp.lapTime);
+      $('lapTime').classList.toggle('bad', inp.lapTime.trim() !== '' && !(lt > 0));
+    } else {
+      $('lapsOut').textContent = c.laps > 0 ? `${c.laps} laps` : '–';
+    }
+  }
+
+  function renderPresetLive(r, inp) {
+    const el = $('presetLive');
+    if (!inp.preset.length) { el.innerHTML = '<div class="sec">Enter your stint lengths in order.</div>'; return; }
+    const p = M.presetPreview(inp.preset, r.cfg.laps || 0);
+    const diffTxt = p.diff === 0 ? '<span class="green">matches race</span>'
+      : p.diff > 0 ? `<span class="orange">${p.diff} short</span>` : `<span class="orange">${-p.diff} over</span>`;
+    let html = `<div><span class="val">${inp.preset.join(' + ')} = ${p.total}</span> <span class="sec">/ ${p.laps} laps</span> · ${diffTxt}</div>`;
+    html += `<div class="sec">${plural(p.stops, 'stop')} as entered</div>`;
+    if (r.preset && r.preset.ok) {
+      r.preset.notes.forEach((n) => { html += `<div class="orange">${esc(n)}</div>`; });
+      if (r.preset.stops !== p.stops) html += `<div class="sec">${plural(r.preset.stops, 'stop')} in the race</div>`;
+      if (r.preset.unrealistic) html += `<div class="red">Needs more than the MAX SAVE limit: not realistic</div>`;
+    }
+    el.innerHTML = html;
+  }
+
+  function stintHtml(s, states, unreal) {
+    const cols = Math.min(15, s.laps);
+    const sq = states.map((st) => `<i class="sq${st === 'rem' ? '' : ' ' + st}"></i>`).join('');
+    return `<div class="stint${unreal ? ' unreal' : ''}">
+      <div class="top lbl">STINT ${s.n}</div>
+      <div class="squares" style="grid-template-columns:repeat(${cols}, var(--sq))">${sq}</div>
+      <div class="bot"><div>${plural(s.laps, 'lap')} | ${f2(s.rate)} L/lap</div><div class="req">Req ${f2(s.req)} L</div></div>
+    </div>`;
+  }
+
+  function summaryLines(plan, push, cfg) {
+    const lines = [];
+    let first = plan.stops === 0 ? 'No stop' : plural(plan.stops, 'stop');
+    if (plan.stops > 0) first += ` · pit end of ${plan.pits.map((l) => 'L' + l).join(', ')}`;
+    lines.push(first);
+    if (plan.key !== 'push' && push && push.ok) {
+      const d = push.stops - plan.stops;
+      if (d > 0) lines.push(`<span class="green">saves ${d === 1 ? 'a stop' : d + ' stops'} vs PUSH</span>`);
+      else if (d < 0) lines.push(`<span class="orange">${-d} more stop${d === -1 ? '' : 's'} than PUSH</span>`);
+      else lines.push('<span class="sec">same stops as PUSH</span>');
+    }
+    if (cfg.pitLoss) {
+      const t = plan.stops * cfg.pitLoss;
+      let s = `pit time ${plan.stops} × ${cfg.pitLoss.toFixed(1)}s = ${secs(t)}`;
+      if (plan.key !== 'push' && push && push.ok && push.stops !== plan.stops) {
+        const d = (plan.stops - push.stops) * cfg.pitLoss;
+        s += ` <span class="${d < 0 ? 'green' : 'orange'}">(${d < 0 ? '−' : '+'}${secs(Math.abs(d))} vs PUSH)</span>`;
+      }
+      lines.push(`<span class="sec">${s}</span>`);
+    }
+    if (plan.notes) plan.notes.forEach((n) => lines.push(`<span class="note">${esc(n)}</span>`));
+    return lines.map((l) => `<div>${l}</div>`).join('');
+  }
+
+  function whatIfHtml(wi) {
+    if (!wi) return '';
+    const cls = wi.status === 'ON PLAN' ? 'green' : wi.status === 'OUT OF REACH' ? 'orange' : 'red';
+    const d = wi.diff;
+    const dTxt = `${d >= 0 ? '+' : '−'}${f2(Math.abs(d))}`;
+    let html = `<div class="wi"><div class="status ${cls}">${wi.status}</div>`;
+    html += `<div>Stint ${wi.stint} · ${plural(wi.lapsLeft, 'lap')} left</div>`;
+    html += `<div>Target <span class="val">${f2(wi.target)}</span> L/lap <span class="${d >= 0 ? 'green' : cls}">(${dTxt} vs ${f2(wi.rate)})</span></div>`;
+    if (wi.status !== 'ON PLAN') {
+      html += `<div class="sec">At plan rate: fuel to end of L${Math.max(wi.lap - 1, wi.lastReachable)}</div>`;
+    }
+    return html + '</div>';
+  }
+
+  function planRow(key, plan, r, wiInput) {
+    const meta = PLAN_META[key];
+    const cfg = r.cfg;
+    let shown = plan;
+    let sameLabel = '';
+    if (plan.sameAs) {
+      const ref = plan.sameAs === 'push' ? r.push : (r.save.sameAs ? r.push : r.save);
+      shown = Object.assign({}, ref, { key: plan.key, limit: plan.limit, notes: [] });
+      sameLabel = `SAME AS ${PLAN_META[plan.sameAs].label}`;
+    }
+    const limitTxt = key === 'push' ? 'max lap' : `limit −${pct(plan.limit)}%`;
+    const sv = pct(shown.maxSaving);
+    const savingTxt = key === 'push' ? '0% · max lap' : `${sv > 0 ? '−' + sv : '0'}% · ${limitTxt}`;
+    let left = `<div class="name" style="color:${meta.color}">${meta.label}</div>`;
+    if (!plan.ok) {
+      return `<div class="plan"><div>${left}</div><div class="red">${esc(plan.error)}</div><div></div></div>`;
+    }
+    left += `<div class="stops">${shown.stops === 0 ? 'NO STOP' : plural(shown.stops, 'STOP').toUpperCase()}</div>`;
+    left += `<div class="saving">${savingTxt}</div>`;
+    if (sameLabel) left += `<div class="tag sec">${sameLabel}</div>`;
+    if (key === 'preset' && plan.unrealistic) left += `<div class="tag red">NOT REALISTIC</div>`;
+
+    const wi = wiInput ? M.whatIf(shown, cfg, wiInput.lap, wiInput.fuel) : null;
+    const states = M.lapStates(shown, wi);
+    const tl = shown.stints.map((s, i) =>
+      `<div class="unit">${i > 0 ? '<div class="pit" title="pit stop"></div>' : ''}${stintHtml(s, states[i], s.unrealistic)}</div>`).join('');
+
+    const right = `<div class="summary">${summaryLines(shown, r.push, cfg)}</div>${whatIfHtml(wi)}`;
+    return `<div class="plan${sameLabel ? ' same' : ''}"><div>${left}</div><div class="timeline">${tl}</div><div class="right">${right}</div></div>`;
+  }
+
+  function render() {
+    const inp = readInputs();
+    const r = M.computeAll(inp);
+    renderBar(r, inp);
+    renderPresetLive(r, inp);
+    let notices = '';
+    (r.warnings || []).forEach((w) => { notices += `<div class="warn">${esc(w)}</div>`; });
+    if (r.error) {
+      $('notices').innerHTML = notices + `<div class="error">${esc(r.error)}</div>`;
+      $('plans').innerHTML = '';
+      persistCurrent();
+      return;
+    }
+    const wiLap = num('wiLap'), wiFuel = num('wiFuel');
+    let wiInput = null;
+    if (wiLap >= 1 && wiFuel >= 0) {
+      if (wiLap > r.cfg.laps) notices += `<div class="warn">What-if lap ${wiLap} is past the end of the race (${r.cfg.laps} laps).</div>`;
+      else wiInput = { lap: Math.floor(wiLap), fuel: wiFuel };
+    }
+    $('notices').innerHTML = notices;
+    const rows = [];
+    if (r.preset) rows.push(planRow('preset', r.preset, r, wiInput));
+    rows.push(planRow('push', r.push, r, wiInput));
+    rows.push(planRow('save', r.save, r, wiInput));
+    rows.push(planRow('maxsave', r.maxSave, r, wiInput));
+    $('plans').innerHTML = rows.join('');
+    persistCurrent();
+  }
+
+  // ---------- state & setups ----------
+  function snapshot() {
+    const o = { mode };
+    FIELDS.forEach((f) => { const el = $(f); o[f] = el.type === 'checkbox' ? el.checked : el.value; });
+    return o;
+  }
+  function applySnapshot(o) {
+    FIELDS.forEach((f) => {
+      if (!(f in o)) return;
+      const el = $(f);
+      if (el.type === 'checkbox') el.checked = !!o[f]; else el.value = o[f];
+    });
+    setMode(o.mode === 'time' ? 'time' : 'laps', false);
+  }
+  function persistCurrent() {
+    try { localStorage.setItem(KEY_CUR, JSON.stringify(Object.assign(snapshot(), { wiLap: $('wiLap').value, wiFuel: $('wiFuel').value }))); } catch (e) { /* storage unavailable */ }
+  }
+  function getSetups() {
+    try { return JSON.parse(localStorage.getItem(KEY_SETUPS)) || {}; } catch (e) { return {}; }
+  }
+  function putSetups(s) {
+    try { localStorage.setItem(KEY_SETUPS, JSON.stringify(s)); return true; } catch (e) { msg('Could not save: browser storage is unavailable.', true); return false; }
+  }
+  function msg(t, bad) { const el = $('setupMsg'); el.textContent = t; el.style.color = bad ? 'var(--red)' : 'var(--sec)'; }
+  function refreshList(select) {
+    const s = getSetups();
+    const names = Object.keys(s).sort((a, b) => a.localeCompare(b));
+    $('setupList').innerHTML = names.length
+      ? names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('')
+      : '<option value="">(no saved setups)</option>';
+    if (select && names.includes(select)) $('setupList').value = select;
+  }
+  function defaultName() {
+    const c = $('car').value.trim(), t = $('track').value.trim();
+    return c && t ? `${c} @ ${t}` : c || t || '';
+  }
+
+  $('saveBtn').addEventListener('click', () => {
+    const name = $('setupName').value.trim() || defaultName();
+    if (!name) { msg('Give the setup a name (or fill in car and track).', true); return; }
+    const s = getSetups();
+    const existed = name in s;
+    s[name] = Object.assign(snapshot(), { savedAt: new Date().toISOString() });
+    if (putSetups(s)) { refreshList(name); msg(`${existed ? 'Updated' : 'Saved'} “${name}”.`); }
+  });
+  $('loadBtn').addEventListener('click', () => {
+    const name = $('setupList').value; const s = getSetups();
+    if (!name || !s[name]) { msg('Nothing to load.', true); return; }
+    applySnapshot(s[name]); $('setupName').value = name; render(); msg(`Loaded “${name}”.`);
+  });
+  $('deleteBtn').addEventListener('click', () => {
+    const name = $('setupList').value; const s = getSetups();
+    if (!name || !s[name]) return;
+    delete s[name];
+    if (putSetups(s)) { refreshList(); msg(`Deleted “${name}”.`); }
+  });
+  $('exportBtn').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify({ app: 'race-engineer-stint-planner', version: 1, setups: getSetups() }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'stint-planner-setups.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $('importBtn').addEventListener('click', () => $('importFile').click());
+  $('importFile').addEventListener('change', (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try {
+        const data = JSON.parse(rd.result);
+        const incoming = data.setups || data;
+        const s = getSetups(); let n = 0;
+        Object.keys(incoming).forEach((k) => { if (incoming[k] && typeof incoming[k] === 'object') { s[k] = incoming[k]; n++; } });
+        if (putSetups(s)) { refreshList(); msg(`Imported ${plural(n, 'setup')}.`); }
+      } catch (err) { msg('That file is not a valid setups export.', true); }
+      e.target.value = '';
+    };
+    rd.readAsText(file);
+  });
+
+  function setMode(m, rerender = true) {
+    mode = m;
+    document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
+    $('lapsMode').hidden = m !== 'laps';
+    $('timeMode').hidden = m !== 'time';
+    if (rerender) render();
+  }
+  document.querySelectorAll('#modeSeg button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  $('wiClear').addEventListener('click', () => { $('wiLap').value = ''; $('wiFuel').value = ''; render(); });
+  ['car', 'track', 'capacity', 'maxPct', 'startFuel', 'maxLap', 'avgLap', 'margin', 'laps', 'minutes', 'lapTime',
+    'plusOne', 'pitLoss', 'saveLimit', 'maxSaveLimit', 'preset', 'wiLap', 'wiFuel']
+    .forEach((id) => { $(id).addEventListener('input', render); $(id).addEventListener('change', render); });
+
+  // restore last session
+  try {
+    const cur = JSON.parse(localStorage.getItem(KEY_CUR));
+    if (cur) { applySnapshot(cur); $('wiLap').value = cur.wiLap || ''; $('wiFuel').value = cur.wiFuel || ''; }
+  } catch (e) { /* ignore */ }
+  refreshList();
+  render();
+})();
+</script>
+</body>
+</html>
