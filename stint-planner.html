@@ -398,6 +398,19 @@ const StintMath = (() => {
     return out;
   }
 
+  /**
+   * Break-even lap time for a saving plan: pit time it saves vs PUSH, spread over
+   * the laps where it actually saves fuel (rate below max lap).
+   * perLap = how much slower per saving lap it can be and still come out level.
+   */
+  function breakEven(plan, push, pitLoss) {
+    if (!plan || !plan.ok || !push || !push.ok || !(pitLoss > 0)) return null;
+    const stopsSaved = push.stops - plan.stops;
+    const savingLaps = plan.stints.reduce((n, s) => n + (s.saving > 1e-9 ? s.laps : 0), 0);
+    const timeSaved = stopsSaved * pitLoss;
+    return { stopsSaved, timeSaved, savingLaps, perLap: savingLaps > 0 ? timeSaved / savingLaps : null };
+  }
+
   /** Normalise raw inputs into a planning config and validate. */
   function makeConfig(inp) {
     const tank = usableTank(inp.capacity, inp.maxPct);
@@ -442,7 +455,7 @@ const StintMath = (() => {
 
   return {
     floor2, lapsOn, stintRate, requiredFuel, parseLapTime, raceLaps, usableTank, parsePreset,
-    buildStints, planPush, planSave, planPreset, presetPreview, whatIf, lapStates, makeConfig, computeAll,
+    buildStints, planPush, planSave, planPreset, presetPreview, whatIf, breakEven, lapStates, makeConfig, computeAll,
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = StintMath;
@@ -565,6 +578,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = StintMath;
         s += ` <span class="${d < 0 ? 'green' : 'orange'}">(${d < 0 ? '−' : '+'}${secs(Math.abs(d))} vs PUSH)</span>`;
       }
       lines.push(`<span class="sec">${s}</span>`);
+      const be = M.breakEven(plan, push, cfg.pitLoss);
+      if (plan.key !== 'push' && be && be.stopsSaved > 0 && be.perLap != null) {
+        lines.push(`<span class="val">can lose up to <b>${be.perLap.toFixed(2)}s/lap</b></span>`
+          + `<br><span class="sec">${secs(be.timeSaved)} ÷ ${plural(be.savingLaps, 'saving lap')} = break-even vs PUSH</span>`);
+      }
     }
     if (plan.notes) plan.notes.forEach((n) => lines.push(`<span class="note">${esc(n)}</span>`));
     return lines.map((l) => `<div>${l}</div>`).join('');
