@@ -99,6 +99,14 @@
   .stint .bot { margin-top: 6px; font-size: 11px; white-space: nowrap; }
   .stint .bot .req { color: var(--sec); }
   .stint.unreal .bot { color: var(--red); }
+  .adj { display: flex; align-items: center; gap: 3px; margin-top: 5px; }
+  .adj .lbl { font-size: 10px; margin-right: 2px; }
+  button.nb { width: 18px; height: 18px; padding: 0; line-height: 16px; background: #1b2026; color: var(--value); border: 1px solid var(--div); border-radius: 2px; font: inherit; font-size: 12px; cursor: pointer; }
+  button.nb:hover { border-color: var(--sec); }
+  button.nb:disabled { opacity: .3; cursor: default; }
+  .mod { color: var(--orange); }
+  button.b.reset { padding: 1px 6px; font-size: 10px; margin-left: 4px; }
+  .plan.same .adj { opacity: 1; }
   .pit { width: 2px; background: var(--value); margin: 19px 0 2px; border-radius: 1px; }
   .squares { display: grid; gap: var(--sq-gap); grid-auto-rows: var(--sq); }
   .sq { width: var(--sq); height: var(--sq); border: 1px solid var(--sq-rem); border-radius: 1px; }
@@ -273,6 +281,9 @@ const StintMath = (() => {
         req: requiredFuel(laps, rate, cfg.margin),
         saving: 1 - rate / cfg.maxLap,
       };
+      s.rem = fuel - s.req; // fuel left over on top of Req (margin is already inside Req)
+      s.reach = lapsOn(fuel, rate, cfg.margin); // laps this stint's fuel covers at its rate
+      s.short = Math.max(0, s.req - fuel);
       start += laps;
       return s;
     });
@@ -295,8 +306,8 @@ const StintMath = (() => {
   function planPush(cfg) {
     const first = lapsOn(cfg.startFuel, cfg.maxLap, cfg.margin);
     const full = lapsOn(cfg.tank, cfg.maxLap, cfg.margin);
-    if (full < 1) return failed('push', 0, 'A full tank cannot do one lap at max use');
-    if (first < 1) return failed('push', 0, 'Starting fuel cannot do one lap at max use');
+    if (full < 1) return failed('push', cfg.saveLimit, 'A full tank cannot do one lap at max use');
+    if (first < 1) return failed('push', cfg.saveLimit, 'Starting fuel cannot do one lap at max use');
     const lengths = [];
     let left = cfg.laps;
     while (left > 0) {
@@ -304,7 +315,7 @@ const StintMath = (() => {
       lengths.push(l);
       left -= l;
     }
-    return makePlan('push', lengths, cfg, 0);
+    return makePlan('push', lengths, cfg, cfg.saveLimit);
   }
 
   /** SAVE / MAX SAVE: fewest stints without going below maxLap × (1 − limit), split evenly. */
@@ -381,16 +392,71 @@ const StintMath = (() => {
     };
   }
 
+  /**
+   * Move one lap between stint i and its neighbour (the next stint, or the previous
+   * one for the last stint). Race distance stays the same. Empty stints are dropped.
+   */
+  function shiftLap(lengths, i, dir) {
+    const out = lengths.slice();
+    if (out.length < 2 || i < 0 || i >= out.length) return out;
+    const j = i < out.length - 1 ? i + 1 : i - 1;
+    if (dir > 0) { out[i] += 1; out[j] -= 1; } else { out[i] -= 1; out[j] += 1; }
+    return out.filter((n) => n > 0);
+  }
+
+  /**
+   * Re-plan with your own stint lengths and per-stint L/lap nudges (+/- litres).
+   * Each stint starts from the highest rate that makes it (capped at max lap), then
+   * the nudge is added. Flags: reach/short (fuel runs out) and belowLimit (saving
+   * more than the plan's limit allows).
+   */
+  function adjustPlan(plan, cfg, adj) {
+    if (!plan || !plan.ok || !adj) return plan;
+    const base = plan.stints.map((s) => s.laps);
+    const lengths = adj.lengths || base;
+    const deltas = adj.rateDelta || [];
+    const stints = buildStints(lengths, cfg);
+    stints.forEach((s, i) => {
+      const d = Math.round((deltas[i] || 0) * 100) / 100;
+      s.lapDelta = lengths === base ? 0 : s.laps - (base[i] || 0);
+      s.rateDelta = d;
+      if (d) {
+        s.rate = Math.max(0.01, Math.round((s.rate + d) * 100) / 100);
+        s.req = requiredFuel(s.laps, s.rate, cfg.margin);
+        s.rem = s.fuel - s.req;
+        s.saving = 1 - s.rate / cfg.maxLap;
+        s.reach = lapsOn(s.fuel, s.rate, cfg.margin);
+        s.short = Math.max(0, s.req - s.fuel);
+      }
+    });
+    const out = makePlan(plan.key, lengths, cfg, plan.limit);
+    out.stints = stints;
+    out.maxSaving = stints.reduce((m, s) => Math.max(m, s.saving), 0);
+    out.adjusted = lengths !== base || deltas.some((d) => d);
+    markLimits(out, cfg);
+    return out;
+  }
+
+  /** Flag stints that save more than the plan's limit or run out of fuel. */
+  function markLimits(plan, cfg) {
+    const floorRate = floor2(cfg.maxLap * (1 - plan.limit));
+    plan.stints.forEach((s) => { s.belowLimit = s.rate + 1e-9 < floorRate; });
+    plan.belowLimit = plan.stints.some((s) => s.belowLimit);
+    plan.short = plan.stints.some((s) => s.short > 1e-9);
+    return plan;
+  }
+
   /** Square state for each lap of a plan: 'done' | 'cur' | 'rem' | 'oor'. */
   function lapStates(plan, wi) {
     const out = [];
     for (const s of plan.stints) {
       const row = [];
       for (let l = s.start; l <= s.end; l++) {
-        if (!wi) row.push('rem');
-        else if (l < wi.lap) row.push('done');
-        else if (l <= wi.stintEnd && l > wi.lastReachable) row.push('oor');
-        else if (l === wi.lap) row.push('cur');
+        const inWi = wi && l >= wi.lap && l <= wi.stintEnd && s.start <= wi.lap;
+        if (wi && l < wi.lap) row.push('done');
+        else if (inWi && l > wi.lastReachable) row.push('oor');
+        else if (!inWi && s.reach < s.laps && l > s.start + s.reach - 1) row.push('oor');
+        else if (wi && l === wi.lap) row.push('cur');
         else row.push('rem');
       }
       out.push(row);
@@ -455,7 +521,7 @@ const StintMath = (() => {
 
   return {
     floor2, lapsOn, stintRate, requiredFuel, parseLapTime, raceLaps, usableTank, parsePreset,
-    buildStints, planPush, planSave, planPreset, presetPreview, whatIf, breakEven, lapStates, makeConfig, computeAll,
+    buildStints, planPush, planSave, planPreset, presetPreview, whatIf, breakEven, lapStates, shiftLap, adjustPlan, markLimits, makeConfig, computeAll,
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = StintMath;
@@ -480,6 +546,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = StintMath;
     maxsave: { label: 'MAX SAVE', color: 'var(--c-maxsave)' },
   };
   let mode = 'laps';
+  const ADJUSTABLE = { push: 'SAVE', save: 'SAVE', maxsave: 'MAX SAVE' }; // plan → limit it is judged against
+  const adjustments = {}; // key → { sig, lengths, rateDelta[] }
+  const baseSig = {};     // key → { sig, lengths } of the plan as calculated
 
   const num = (id) => {
     const v = String($(id).value).trim().replace(',', '.');
@@ -549,13 +618,26 @@ if (typeof module !== 'undefined' && module.exports) module.exports = StintMath;
     el.innerHTML = html;
   }
 
-  function stintHtml(s, states, unreal) {
+  const signed = (x, dp) => `${x > 0 ? '+' : '−'}${Math.abs(x).toFixed(dp)}`;
+  function stintHtml(s, states, unreal, ctl) {
     const cols = Math.min(15, s.laps);
     const sq = states.map((st) => `<i class="sq${st === 'rem' ? '' : ' ' + st}"></i>`).join('');
-    return `<div class="stint${unreal ? ' unreal' : ''}">
+    const lapCls = s.lapDelta ? ' class="mod"' : '';
+    const rateCls = s.rateDelta ? ' class="mod"' : '';
+    let extra = '';
+    if (s.short > 1e-9) extra += `<div class="red">Short ${f2(s.short)} L · fuel to L${s.start + s.reach - 1}</div>`;
+    if (s.belowLimit && ctl) extra += `<div class="orange">Past ${ctl.limitName} limit (−${pct(s.saving)}%)</div>`;
+    let btns = '';
+    if (ctl) {
+      const b = (a, d, txt, dis, title) => `<button class="nb" data-plan="${ctl.key}" data-i="${s.n - 1}" data-a="${a}" data-d="${d}"${dis ? ' disabled' : ''} title="${title}">${txt}</button>`;
+      btns = `<div class="adj"><span class="lbl">Lap</span>${b('lap', -1, '−', !ctl.canShift, 'one lap less (neighbouring stint gets it)')}${b('lap', 1, '+', !ctl.canShift, 'one lap more (taken from neighbouring stint)')}`
+        + `<span class="lbl" style="margin-left:8px">L/lap</span>${b('rate', -1, '−', false, '−0.01 L/lap (shift: −0.10)')}${b('rate', 1, '+', false, '+0.01 L/lap (shift: +0.10)')}</div>`;
+    }
+    return `<div class="stint${unreal || s.short > 1e-9 ? ' unreal' : ''}">
       <div class="top lbl">STINT ${s.n}</div>
       <div class="squares" style="grid-template-columns:repeat(${cols}, var(--sq))">${sq}</div>
-      <div class="bot"><div>${plural(s.laps, 'lap')} | ${f2(s.rate)} L/lap</div><div class="req">Req ${f2(s.req)} L</div></div>
+      <div class="bot"><div><span${lapCls}>${plural(s.laps, 'lap')}</span> | <span${rateCls}>${f2(s.rate)} L/lap</span>${s.rateDelta ? ` <span class="sec">(${signed(s.rateDelta, 2)})</span>` : ''}</div>
+      <div class="req">Req ${f2(s.req)} L · Rem ${f2(Math.max(0, s.rem))} L</div>${extra}${btns}</div>
     </div>`;
   }
 
@@ -612,6 +694,16 @@ if (typeof module !== 'undefined' && module.exports) module.exports = StintMath;
       shown = Object.assign({}, ref, { key: plan.key, limit: plan.limit, notes: [] });
       sameLabel = `SAME AS ${PLAN_META[plan.sameAs].label}`;
     }
+    // Your +/- adjustments (kept while the underlying plan stays the same)
+    let adj = null;
+    if (ADJUSTABLE[key] && shown.ok) {
+      const sig = shown.stints.map((s) => s.laps + '@' + s.rate).join(',');
+      adj = adjustments[key];
+      if (adj && adj.sig !== sig) { delete adjustments[key]; adj = null; }
+      baseSig[key] = { sig, lengths: shown.stints.map((s) => s.laps) };
+      if (adj) { shown = M.adjustPlan(shown, cfg, adj); if (shown.adjusted) sameLabel = ''; }
+      else shown = M.markLimits(Object.assign({}, shown), cfg);
+    }
     const limitTxt = key === 'push' ? 'max lap' : `limit −${pct(plan.limit)}%`;
     const sv = pct(shown.maxSaving);
     const savingTxt = key === 'push' ? '0% · max lap' : `${sv > 0 ? '−' + sv : '0'}% · ${limitTxt}`;
@@ -622,12 +714,16 @@ if (typeof module !== 'undefined' && module.exports) module.exports = StintMath;
     left += `<div class="stops">${shown.stops === 0 ? 'NO STOP' : plural(shown.stops, 'STOP').toUpperCase()}</div>`;
     left += `<div class="saving">${savingTxt}</div>`;
     if (sameLabel) left += `<div class="tag sec">${sameLabel}</div>`;
+    if (shown.adjusted) left += `<div><span class="tag orange">ADJUSTED</span> <button class="b reset" data-reset="${key}">Reset</button></div>`;
+    if (shown.short) left += `<div class="tag red">RUNS OUT</div>`;
+    else if (shown.belowLimit && shown.adjusted) left += `<div class="tag orange">PAST LIMIT</div>`;
     if (key === 'preset' && plan.unrealistic) left += `<div class="tag red">NOT REALISTIC</div>`;
 
     const wi = wiInput ? M.whatIf(shown, cfg, wiInput.lap, wiInput.fuel) : null;
     const states = M.lapStates(shown, wi);
+    const ctl = ADJUSTABLE[key] ? { key, limitName: ADJUSTABLE[key], canShift: shown.stints.length > 1 } : null;
     const tl = shown.stints.map((s, i) =>
-      `<div class="unit">${i > 0 ? '<div class="pit" title="pit stop"></div>' : ''}${stintHtml(s, states[i], s.unrealistic)}</div>`).join('');
+      `<div class="unit">${i > 0 ? '<div class="pit" title="pit stop"></div>' : ''}${stintHtml(s, states[i], s.unrealistic, ctl)}</div>`).join('');
 
     const right = `<div class="summary">${summaryLines(shown, r.push, cfg)}</div>${whatIfHtml(wi)}`;
     return `<div class="plan${sameLabel ? ' same' : ''}"><div>${left}</div><div class="timeline">${tl}</div><div class="right">${right}</div></div>`;
@@ -750,10 +846,30 @@ if (typeof module !== 'undefined' && module.exports) module.exports = StintMath;
     if (rerender) render();
   }
   document.querySelectorAll('#modeSeg button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  $('plans').addEventListener('click', (e) => {
+    const rs = e.target.closest('[data-reset]');
+    if (rs) { delete adjustments[rs.dataset.reset]; render(); return; }
+    const b = e.target.closest('button.nb');
+    if (!b || b.disabled) return;
+    const key = b.dataset.plan, i = +b.dataset.i, d = +b.dataset.d;
+    const base = baseSig[key]; if (!base) return;
+    const a = adjustments[key] || (adjustments[key] = { sig: base.sig, lengths: base.lengths.slice(), rateDelta: [] });
+    if (b.dataset.a === 'lap') {
+      const prev = a.lengths;
+      a.lengths = M.shiftLap(prev, i, d);
+      if (a.lengths.length < prev.length) { // a stint emptied out: drop its L/lap nudge too
+        const gone = d < 0 && prev[i] === 1 ? i : (i < prev.length - 1 ? i + 1 : i - 1);
+        a.rateDelta.splice(gone, 1);
+      }
+    } else {
+      a.rateDelta[i] = Math.round(((a.rateDelta[i] || 0) + d * (e.shiftKey ? 0.1 : 0.01)) * 100) / 100;
+    }
+    render();
+  });
   $('wiClear').addEventListener('click', () => { $('wiLap').value = ''; $('wiFuel').value = ''; render(); });
   ['car', 'track', 'capacity', 'maxPct', 'startFuel', 'maxLap', 'avgLap', 'margin', 'laps', 'minutes', 'lapTime',
     'plusOne', 'pitLoss', 'saveLimit', 'maxSaveLimit', 'preset', 'wiLap', 'wiFuel']
-    .forEach((id) => { $(id).addEventListener('input', render); $(id).addEventListener('change', render); });
+    .forEach((id) => { $(id).addEventListener($(id).type === 'checkbox' ? 'change' : 'input', render); });
 
   // restore last session
   try {
